@@ -1,0 +1,299 @@
+<!DOCTYPE html>  <html lang="en">    <head>    
+<meta charset="UTF-8">    
+<meta name="viewport" content="width=device-width, initial-scale=1.0">    
+<title>Smart Trash School AI</title>  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">    
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0"></script>  <style>    
+:root{    
+  --green:#2ecc71;    
+  --blue:#3498db;    
+  --red:#e74c3c;    
+}    *{margin:0;padding:0;box-sizing:border-box}
+body{
+min-height:100vh;
+display:flex;
+justify-content:center;
+align-items:center;
+background:radial-gradient(circle at top,#111,#000);
+font-family:'Poppins',sans-serif;
+color:#fff;
+}
+
+.app{
+width:95%;
+max-width:520px;
+background:rgba(20,20,20,.85);
+backdrop-filter:blur(14px);
+border-radius:26px;
+padding:28px;
+border:1px solid #333;
+box-shadow:0 0 60px rgba(0,255,180,.05);
+}
+
+header{
+text-align:center;
+margin-bottom:22px;
+}
+
+header h1{
+font-size:26px;
+font-weight:700;
+}
+
+header p{
+font-size:13px;
+opacity:.6;
+margin-top:6px;
+}
+
+.preview{
+height:260px;
+border-radius:20px;
+border:2px dashed #333;
+display:flex;
+align-items:center;
+justify-content:center;
+overflow:hidden;
+margin-bottom:16px;
+}
+
+.preview img{
+max-width:100%;
+max-height:100%;
+display:none;
+}
+
+.placeholder{
+opacity:.4;
+font-size:14px;
+}
+
+input,button{
+width:100%;
+padding:15px;
+margin-top:12px;
+border-radius:16px;
+border:none;
+font-size:15px;
+}
+
+input{
+background:#1c1c1c;
+color:#fff;
+}
+
+button{
+background:#fff;
+color:#000;
+font-weight:600;
+cursor:pointer;
+transition:.25s;
+}
+
+button:hover{transform:translateY(-2px)}
+button:disabled{opacity:.4}
+
+.status{
+margin-top:14px;
+font-size:13px;
+opacity:.7;
+}
+
+.result{
+margin-top:20px;
+padding:20px;
+border-radius:20px;
+border:1px solid #333;
+background:#0b0b0b;
+display:none;
+}
+
+.badge{
+display:inline-block;
+padding:6px 14px;
+border-radius:30px;
+font-size:13px;
+font-weight:600;
+margin-bottom:10px;
+}
+
+.progress{
+width:100%;
+height:10px;
+background:#222;
+border-radius:10px;
+overflow:hidden;
+margin-top:10px;
+}
+
+.bar{
+height:100%;
+width:0%;
+transition:.6s ease;
+}
+</style>  </head>  <body>  <div class="app">
+
+<header>    
+  <h1>Smart Trash School</h1>    
+  <p>AI-Based Waste Detection System</p>    
+</header>  <div class="preview">    
+  <span class="placeholder" id="placeholder">Insert trash image</span>    
+  <img id="previewImg">    
+</div>  <input type="file" id="fileInput" accept="image/*">    
+<button id="detectBtn" disabled>Start Detection</button>  <div class="status" id="status">Loading AI model...</div>  <div class="result" id="resultBox">    
+  <div class="badge" id="badge">-</div>    
+  <div id="trashName">Trash: -</div>    <div class="progress">    
+    <div class="bar" id="bar"></div>    
+  </div>    <div id="confidenceText" style="margin-top:8px;font-size:13px"></div>    
+</div>    
+</div> <script>
+let model = null;
+let modelLoaded = false;
+let imageLoaded = false;
+let lastImageHash = null;
+let lastResult = null;
+
+const img = document.getElementById("previewImg");
+const placeholder = document.getElementById("placeholder");
+const status = document.getElementById("status");
+const detectBtn = document.getElementById("detectBtn");
+const fileInput = document.getElementById("fileInput");
+const badge = document.getElementById("badge");
+const bar = document.getElementById("bar");
+const confidenceText = document.getElementById("confidenceText");
+const resultBox = document.getElementById("resultBox");
+
+/* ===============================
+   LOAD REAL MODEL
+================================ */
+async function loadModel() {
+  try {
+    status.innerText = "Loading AI model...";
+    model = await tf.loadLayersModel("./model/model.json");
+    modelLoaded = true;
+    status.innerText = "AI Ready";
+  } catch (err) {
+    status.innerText = "Model Failed To Load";
+    console.error(err);
+  }
+  updateButton();
+}
+
+window.addEventListener("load", loadModel);
+
+/* ===============================
+   UPDATE BUTTON
+================================ */
+function updateButton() {
+  detectBtn.disabled = !(modelLoaded && imageLoaded);
+}
+
+/* ===============================
+   IMAGE PREVIEW
+================================ */
+fileInput.addEventListener("change", function () {
+  const file = this.files[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+
+  reader.onload = function (e) {
+    img.src = e.target.result;
+  };
+
+  img.onload = function () {
+    img.style.display = "block";
+    placeholder.style.display = "none";
+    imageLoaded = true;
+    lastResult = null;
+    lastImageHash = null;
+    resultBox.style.display = "none";
+    status.innerText = "Image Ready";
+    updateButton();
+  };
+
+  reader.readAsDataURL(file);
+});
+
+/* ===============================
+   CREATE HASH (AGAR TIDAK RE-DETECT)
+================================ */
+function generateImageHash(image) {
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+
+  canvas.width = 50;
+  canvas.height = 50;
+
+  ctx.drawImage(image, 0, 0, 50, 50);
+  const data = ctx.getImageData(0, 0, 50, 50).data;
+
+  let hash = 0;
+  for (let i = 0; i < data.length; i += 20) {
+    hash += data[i];
+  }
+
+  return hash;
+}
+
+/* ===============================
+   REAL DETECTION
+================================ */
+detectBtn.addEventListener("click", async function () {
+
+  if (!modelLoaded || !imageLoaded) return;
+
+  const currentHash = generateImageHash(img);
+
+  if (currentHash === lastImageHash && lastResult) {
+    showResult(lastResult);
+    return;
+  }
+
+  status.innerText = "Analyzing...";
+  detectBtn.disabled = true;
+
+  const tensor = tf.browser.fromPixels(img);
+  const resized = tf.image.resizeBilinear(tensor, [224, 224]);
+  const normalized = resized.toFloat().div(255).expandDims(0);
+
+  const prediction = model.predict(normalized);
+  const data = await prediction.data();
+
+  tf.dispose([tensor, resized, normalized, prediction]);
+
+  lastImageHash = currentHash;
+  lastResult = data;
+
+  showResult(data);
+  detectBtn.disabled = false;
+});
+
+/* ===============================
+   SHOW RESULT
+================================ */
+function showResult(data) {
+
+  const labels = ["Organic", "Non-Organic", "Hazardous"];
+  const colors = ["#2ecc71", "#3498db", "#e74c3c"];
+  const emojis = ["🟢", "🔵", "🔴"];
+
+  const max = Math.max(...data);
+  const idx = data.indexOf(max);
+
+  badge.innerText = `${emojis[idx]} ${labels[idx]}`;
+  badge.style.background = colors[idx];
+
+  document.getElementById("trashName").innerText =
+    `Trash Type: ${labels[idx]}`;
+
+  bar.style.background = colors[idx];
+  bar.style.width = `${(max * 100).toFixed(1)}%`;
+
+  confidenceText.innerText =
+    `Confidence: ${(max * 100).toFixed(1)}%`;
+
+  resultBox.style.display = "block";
+  status.innerText = "Detection Complete";
+}
+</script>
+</html>
